@@ -460,19 +460,39 @@
                                 <div>
                                     <label for="scanner-filter" class="block text-xs font-bold text-navy-900 mb-1">Scan Quality / Filter</label>
                                     <select id="scanner-filter" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-navy-900 outline-none">
-                                        <option value="magic" selected>Magic Color (Bright White & Clear)</option>
+                                        <option value="original" selected>HD Original Color (No Quality Loss)</option>
+                                        <option value="magic">Magic Color (Bright White & Clear)</option>
                                         <option value="bw">B&W High Contrast (Xerox Ready)</option>
-                                        <option value="original">Original Color (Only Straighten)</option>
                                     </select>
                                 </div>
                                 <div>
                                     <label for="scanner-aspect" class="block text-xs font-bold text-navy-900 mb-1">Document Shape Preset</label>
                                     <select id="scanner-aspect" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-navy-900 outline-none">
-                                        <option value="auto" selected>Auto Detect from 4 Corners</option>
-                                        <option value="idcard">ID Card Size (Aadhaar / PAN)</option>
-                                        <option value="a4p">A4 Portrait (Marksheet)</option>
-                                        <option value="a4l">A4 Landscape</option>
+                                        <option value="auto" selected>Auto Detect (Full HD Resolution)</option>
+                                        <option value="idcard">ID Card HD (Aadhaar / PAN)</option>
+                                        <option value="a4p">A4 Portrait HD (Marksheet)</option>
+                                        <option value="a4l">A4 Landscape HD</option>
                                     </select>
+                                </div>
+                            </div>
+
+                            <!-- Brightness & Contrast Sliders -->
+                            <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2.5">
+                                <div class="grid sm:grid-cols-2 gap-3">
+                                    <div>
+                                        <div class="flex justify-between text-xs font-bold text-navy-900 mb-1">
+                                            <span><i class="fa-solid fa-sun text-saffron-500 mr-1"></i>Brightness</span>
+                                            <span id="scanner-brightness-val" class="text-saffron-600">0</span>
+                                        </div>
+                                        <input type="range" id="scanner-brightness" min="-80" max="80" step="2" value="0" class="w-full accent-saffron-500 cursor-pointer">
+                                    </div>
+                                    <div>
+                                        <div class="flex justify-between text-xs font-bold text-navy-900 mb-1">
+                                            <span><i class="fa-solid fa-circle-half-stroke text-navy-900 mr-1"></i>Contrast</span>
+                                            <span id="scanner-contrast-val" class="text-navy-900">0</span>
+                                        </div>
+                                        <input type="range" id="scanner-contrast" min="-60" max="100" step="2" value="0" class="w-full accent-navy-900 cursor-pointer">
+                                    </div>
                                 </div>
                             </div>
 
@@ -481,7 +501,7 @@
                                     <i class="fa-solid fa-wand-magic-sparkles"></i>
                                     <span>Straighten & Clean Document</span>
                                 </button>
-                                <button type="button" id="scanner-reset-corners-btn" class="px-3.5 py-3 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold text-xs transition cursor-pointer" title="Reset 4 Corners">
+                                <button type="button" id="scanner-reset-corners-btn" class="px-3.5 py-3 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold text-xs transition cursor-pointer" title="Reset Corners & Sliders">
                                     Reset
                                 </button>
                             </div>
@@ -1466,6 +1486,10 @@
             const scannerSourceCanvas = document.getElementById('scanner-source-canvas');
             const scannerFilterSelect = document.getElementById('scanner-filter');
             const scannerAspectSelect = document.getElementById('scanner-aspect');
+            const scannerBrightnessInput = document.getElementById('scanner-brightness');
+            const scannerBrightnessVal = document.getElementById('scanner-brightness-val');
+            const scannerContrastInput = document.getElementById('scanner-contrast');
+            const scannerContrastVal = document.getElementById('scanner-contrast-val');
             const scannerProcessBtn = document.getElementById('scanner-process-btn');
             const scannerResetCornersBtn = document.getElementById('scanner-reset-corners-btn');
             const scannerResultPlaceholder = document.getElementById('scanner-result-placeholder');
@@ -1549,7 +1573,6 @@
                     A.push([0, 0, 0, dx, dy, 1, -sy * dx, -sy * dy]);
                     b.push(sy);
                 }
-
                 const n = 8;
                 for (let i = 0; i < n; i++) {
                     let maxRow = i;
@@ -1559,33 +1582,37 @@
                     [A[i], A[maxRow]] = [A[maxRow], A[i]];
                     [b[i], b[maxRow]] = [b[maxRow], b[i]];
 
-                    const pivot = A[i][i] || 1e-10;
-                    for (let j = i; j < n; j++) A[i][j] /= pivot;
-                    b[i] /= pivot;
-
-                    for (let k = 0; k < n; k++) {
-                        if (k === i) continue;
-                        const factor = A[k][i];
-                        for (let j = i; j < n; j++) A[k][j] -= factor * A[i][j];
-                        b[k] -= factor * b[i];
+                    for (let k = i + 1; k < n; k++) {
+                        const c = -A[k][i] / (A[i][i] || 1e-12);
+                        for (let j = i; j < n; j++) {
+                            A[k][j] = i === j ? 0 : A[k][j] + c * A[i][j];
+                        }
+                        b[k] += c * b[i];
                     }
                 }
-                return [...b, 1];
+                const x = new Array(n).fill(0);
+                for (let i = n - 1; i >= 0; i--) {
+                    let sum = b[i];
+                    for (let j = i + 1; j < n; j++) {
+                        sum -= A[i][j] * x[j];
+                    }
+                    x[i] = sum / (A[i][i] || 1e-12);
+                }
+                return x;
             }
 
             function runDocumentPerspectiveScan() {
-                if (!scannerBaseCanvas || scannerCorners.length !== 4 || !scannerOutputCanvas) return;
-
+                if (!scannerBaseCanvas || scannerCorners.length !== 4) return;
                 const [tl, tr, br, bl] = scannerCorners;
                 const topW = Math.hypot(tr.x - tl.x, tr.y - tl.y);
                 const botW = Math.hypot(br.x - bl.x, br.y - bl.y);
                 const leftH = Math.hypot(bl.x - tl.x, bl.y - tl.y);
                 const rightH = Math.hypot(br.x - tr.x, br.y - tr.y);
 
-                let outW = Math.max(200, Math.round(Math.max(topW, botW)));
-                let outH = Math.max(200, Math.round(Math.max(leftH, rightH)));
+                let outW = Math.max(300, Math.round(Math.max(topW, botW)));
+                let outH = Math.max(300, Math.round(Math.max(leftH, rightH)));
 
-                const maxEdge = 1300;
+                const maxEdge = 2400;
                 if (outW > maxEdge || outH > maxEdge) {
                     const ratio = maxEdge / Math.max(outW, outH);
                     outW = Math.round(outW * ratio);
@@ -1594,14 +1621,14 @@
 
                 const aspectMode = scannerAspectSelect.value;
                 if (aspectMode === 'idcard') {
-                    outW = 1012;
-                    outH = 638;
+                    outW = 1500;
+                    outH = 945;
                 } else if (aspectMode === 'a4p') {
-                    outW = 900;
-                    outH = 1273;
+                    outW = 1654;
+                    outH = 2339;
                 } else if (aspectMode === 'a4l') {
-                    outW = 1273;
-                    outH = 900;
+                    outW = 2339;
+                    outH = 1654;
                 }
 
                 const dstCorners = [
@@ -1625,6 +1652,9 @@
                 const outData = outImg.data;
 
                 const filterMode = scannerFilterSelect.value;
+                const brightnessOffset = parseInt(scannerBrightnessInput ? scannerBrightnessInput.value : '0', 10) || 0;
+                const contrastVal = parseInt(scannerContrastInput ? scannerContrastInput.value : '0', 10) || 0;
+                const contrastFactor = (259 * (contrastVal + 255)) / (255 * (259 - contrastVal));
 
                 for (let y = 0; y < outH; y++) {
                     for (let x = 0; x < outW; x++) {
@@ -1654,18 +1684,25 @@
                             let b = srcData[i00 + 2] * w00 + srcData[i10 + 2] * w10 + srcData[i01 + 2] * w01 + srcData[i11 + 2] * w11;
 
                             if (filterMode === 'magic') {
-                                r = Math.min(255, Math.max(0, (r - 115) * 1.48 + 148));
-                                g = Math.min(255, Math.max(0, (g - 115) * 1.48 + 148));
-                                b = Math.min(255, Math.max(0, (b - 115) * 1.48 + 148));
+                                r = (r - 120) * 1.32 + 142;
+                                g = (g - 120) * 1.32 + 142;
+                                b = (b - 120) * 1.32 + 142;
                             } else if (filterMode === 'bw') {
                                 const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-                                const bwVal = Math.min(255, Math.max(0, (lum - 122) * 2.35 + 135));
+                                const bwVal = (lum - 124) * 2.1 + 132;
                                 r = g = b = bwVal;
                             }
 
-                            outData[dstIdx] = r;
-                            outData[dstIdx + 1] = g;
-                            outData[dstIdx + 2] = b;
+                            // Apply manual Brightness & Contrast adjustments
+                            if (brightnessOffset !== 0 || contrastVal !== 0) {
+                                r = contrastFactor * (r - 128) + 128 + brightnessOffset;
+                                g = contrastFactor * (g - 128) + 128 + brightnessOffset;
+                                b = contrastFactor * (b - 128) + 128 + brightnessOffset;
+                            }
+
+                            outData[dstIdx] = Math.min(255, Math.max(0, r));
+                            outData[dstIdx + 1] = Math.min(255, Math.max(0, g));
+                            outData[dstIdx + 2] = Math.min(255, Math.max(0, b));
                             outData[dstIdx + 3] = 255;
                         } else {
                             outData[dstIdx] = 255;
@@ -1678,9 +1715,9 @@
 
                 outCtx.putImageData(outImg, 0, 0);
 
-                const previewUrl = scannerOutputCanvas.toDataURL('image/jpeg', 0.92);
+                const previewUrl = scannerOutputCanvas.toDataURL('image/jpeg', 0.98);
                 const approxKB = ((previewUrl.length * 3) / 4 / 1024).toFixed(1);
-                scannerOutputInfo.textContent = `${outW} × ${outH} px • ~${approxKB} KB (Clean Scan)`;
+                scannerOutputInfo.textContent = `${outW} × ${outH} px (HD) • ~${approxKB} KB`;
 
                 scannerResultPlaceholder.classList.add('hidden');
                 scannerResultArea.classList.remove('hidden');
@@ -1696,7 +1733,7 @@
                     reader.onload = (ev) => {
                         const img = new Image();
                         img.onload = () => {
-                            const maxDim = 1200;
+                            const maxDim = 2400;
                             let w = img.width;
                             let h = img.height;
                             if (w > maxDim || h > maxDim) {
@@ -1707,7 +1744,10 @@
                             scannerBaseCanvas = document.createElement('canvas');
                             scannerBaseCanvas.width = w;
                             scannerBaseCanvas.height = h;
-                            scannerBaseCanvas.getContext('2d').drawImage(img, 0, 0, w, h);
+                            const bCtx = scannerBaseCanvas.getContext('2d');
+                            bCtx.imageSmoothingEnabled = true;
+                            bCtx.imageSmoothingQuality = 'high';
+                            bCtx.drawImage(img, 0, 0, w, h);
 
                             scannerUploadPrompt.classList.add('hidden');
                             scannerSourceCanvas.classList.remove('hidden');
@@ -1738,11 +1778,33 @@
                 });
 
                 scannerResetCornersBtn.addEventListener('click', () => {
+                    if (scannerBrightnessInput) {
+                        scannerBrightnessInput.value = 0;
+                        scannerBrightnessVal.textContent = '0';
+                    }
+                    if (scannerContrastInput) {
+                        scannerContrastInput.value = 0;
+                        scannerContrastVal.textContent = '0';
+                    }
                     if (!scannerBaseCanvas) return;
                     initScannerCorners();
                     drawScannerSourceOverlay();
                     runDocumentPerspectiveScan();
                 });
+
+                if (scannerBrightnessInput) {
+                    scannerBrightnessInput.addEventListener('input', () => {
+                        scannerBrightnessVal.textContent = scannerBrightnessInput.value;
+                        runDocumentPerspectiveScan();
+                    });
+                }
+
+                if (scannerContrastInput) {
+                    scannerContrastInput.addEventListener('input', () => {
+                        scannerContrastVal.textContent = scannerContrastInput.value;
+                        runDocumentPerspectiveScan();
+                    });
+                }
 
                 scannerProcessBtn.addEventListener('click', runDocumentPerspectiveScan);
                 scannerFilterSelect.addEventListener('change', runDocumentPerspectiveScan);
@@ -1823,10 +1885,10 @@
 
                 scannerDownloadJpgBtn.addEventListener('click', () => {
                     if (!scannerOutputCanvas || !scannerBaseCanvas) return;
-                    const dataUrl = scannerOutputCanvas.toDataURL('image/jpeg', 0.93);
+                    const dataUrl = scannerOutputCanvas.toDataURL('image/jpeg', 0.98);
                     const link = document.createElement('a');
                     link.href = dataUrl;
-                    link.download = 'oneness-clean-scanned-document.jpg';
+                    link.download = 'oneness-hd-scanned-document.jpg';
                     document.body.appendChild(link);
                     link.click();
                     document.body.removeChild(link);
@@ -1839,9 +1901,9 @@
                     const hMm = scannerOutputCanvas.height * 0.264583;
                     const orient = wMm > hMm ? 'l' : 'p';
                     const doc = new jsPDF({ orientation: orient, unit: 'mm', format: [wMm, hMm] });
-                    const dataUrl = scannerOutputCanvas.toDataURL('image/jpeg', 0.92);
+                    const dataUrl = scannerOutputCanvas.toDataURL('image/jpeg', 0.98);
                     doc.addImage(dataUrl, 'JPEG', 0, 0, wMm, hMm);
-                    doc.save('oneness-clean-scanned-document.pdf');
+                    doc.save('oneness-hd-scanned-document.pdf');
                 });
             }
 
